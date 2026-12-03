@@ -164,3 +164,102 @@ The query returned 15 rows, but SQL Server read all 700,001 invoice rows to eval
 The main observations were the large Clustered Index Scan, the estimation difference, the Sort spill to TempDB, and the use of parallel execution with a Degree of Parallelism of 10.
 
 The missing index suggestion will be considered during Task 7 rather than being created during this analysis.
+
+
+## Task 7 – Make It Faster
+
+### 7.1 – Filter by Date Range
+
+**Problem:** Using `YEAR()` and `MONTH()` on `CreatedAtUtc` prevents an efficient index range search.
+
+**Optimization:** Replace the functions with a date range.
+
+- Original: 6,928 rows, Index Scan, 4,623 logical reads, CPU 172 ms, elapsed 294 ms.
+- Optimized: 6,928 rows, Index Seek, 77 logical reads, CPU 0 ms, elapsed 58 ms.
+- Logical reads decreased by approximately **98.33%**.
+- Both queries returned the same rows.
+
+### 7.2 – Filter Recent Payments
+
+**Problem:** `DATEDIFF()` is applied to `PaidAtUtc`.
+
+**Optimization:** Calculate the start date once and compare the column directly against it.
+
+- Original: 13,916 rows, Index Scan, 1,871 logical reads.
+- Optimized: 13,916 rows, Index Seek, 68 logical reads, CPU 31 ms, elapsed 77 ms.
+- Logical reads decreased by approximately **96.36%**.
+- Both queries returned the same rows.
+
+### 7.3 – Search by Last Name Prefix
+
+**Problem:** `LEFT(LastName, 3)` applies a function to the indexed column.
+
+**Optimization:** Use `LIKE N'Abd%'`.
+
+- Original: 14,780 rows, Index Scan, 5,684 logical reads, CPU 62 ms, elapsed 157 ms.
+- Optimized: 14,780 rows, Index Seek, 204 logical reads, CPU 0 ms, elapsed 168 ms.
+- Logical reads decreased by approximately **96.41%**.
+- Both queries returned the same rows. Elapsed time did not improve in this measurement, despite the substantial reduction in logical reads.
+
+### 7.4 – Remove Arithmetic from the Column
+
+**Problem:** `Id + 1 = 50001` performs arithmetic on the column.
+
+**Optimization:** Move the calculation to the constant side: `Id = 50000`.
+
+- Original: 1 row, Index Scan, 128,554 logical reads, 7 physical reads, CPU 5,141 ms, elapsed 2,887 ms.
+- Optimized: 1 row, Clustered Index Seek, 4 logical reads, 0 physical reads, CPU 0 ms, elapsed 1 ms.
+- Logical reads decreased by approximately **99.997%**.
+- Both queries returned the same row.
+
+### 7.5 – Avoid Implicit Conversion
+
+**Problem:** The `InvoiceNumber` column is `varchar(30)`, but the original Unicode string literal caused an implicit conversion on the column.
+
+**Optimization:** Use a non-Unicode string literal.
+
+- Original: 1 row, Index Scan, 3,428 logical reads, 1 physical read, CPU 311 ms, elapsed 142 ms.
+- Optimized: 1 row, Index Seek, 6 logical reads, 0 physical reads, CPU 0 ms, elapsed 16 ms.
+- Logical reads decreased by approximately **99.82%**.
+- Both queries returned the same row.
+
+### 7.6 – Login Screen Email Search
+
+**Problem:** The original query used `UPPER()` on both the email column and parameter.
+
+**Optimization:** Remove `UPPER()` because the database collation is `SQL_Latin1_General_CP1_CI_AS`, which is case-insensitive.
+
+- With the actual email value, both versions returned 1 row.
+- Both execution plans used Index Seek.
+- Both versions used 3 logical reads.
+- No measurable logical-read improvement was demonstrated.
+
+**Conclusion:** Removing `UPPER()` is appropriate because the collation already performs case-insensitive comparisons. However, the measured execution plan and logical reads did not show a performance improvement for this test.
+
+### 7.7 – Optional Last Name Search
+
+**Problem:** The optional condition `(@LastName IS NULL OR LastName = @LastName)` can lead to a plan that is not optimal for the supplied parameter value.
+
+**Optimization:** Add `OPTION (RECOMPILE)` so SQL Server can compile the query using the current parameter value.
+
+- Original: 14,782 rows, Index Scan, 5,684 logical reads, CPU 93 ms, elapsed 237 ms.
+- Optimized: 14,782 rows, Index Seek, 189 logical reads, CPU 16 ms, elapsed 71 ms.
+- Logical reads decreased by approximately **96.67%**.
+- Both queries returned the same rows.
+
+### 7.8 – Function on Phone Number
+
+**Problem:** `LEFT(PhoneNumber, 13)` applies a function to the column and prevents an efficient index search.
+
+**Optimization:** Use a prefix search with `LIKE`.
+
+- Original: 1 row, Clustered Index Scan, 15,400 logical reads, 1 physical read, CPU 250 ms, elapsed 209 ms.
+- Optimized: 1 row, Index Seek, 3 logical reads, 1 physical read, CPU 0 ms, elapsed 1 ms.
+- Logical reads decreased by approximately **99.98%**.
+- Both queries returned the same row.
+
+### Task 7 Conclusion
+
+The tests demonstrated that applying functions or arithmetic to indexed columns, and using mismatched data types, can prevent efficient index access. Rewriting predicates as searchable conditions can allow SQL Server to use Index Seek operations and significantly reduce logical reads.
+
+The results also show that execution time can vary between runs due to caching and other runtime conditions. Therefore, logical reads and execution plans were considered alongside CPU and elapsed time when evaluating the changes.
