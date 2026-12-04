@@ -318,3 +318,71 @@ The execution plan after the change no longer showed a Sort Spill warning.
 ### Conclusion
 
 The original problem was a significant cardinality estimation error. Using a persisted computed column gave SQL Server a much more accurate estimate and eliminated the observed Sort Spill.
+
+
+
+## Task 9 — One of Each
+
+### 9.1 DISTINCT on a Non-Indexed Column
+
+Used `CurrencyCode` from `finance.Invoices`, which has no index.
+
+Query:
+
+```sql
+SELECT DISTINCT CurrencyCode
+FROM finance.Invoices;
+```
+
+The table contains 700,001 rows. The query returned one distinct value:
+
+- EGP
+
+### Actual Execution Plan
+
+The execution plan used:
+
+1. Clustered Index Scan:
+   Read the rows from the Invoices clustered index.
+
+2. Hash Match (Partial Aggregate):
+   Used hash-based aggregation to eliminate duplicates partially across parallel workers.
+
+3. Gather Streams:
+   Collected the results from the parallel workers.
+
+4. Sort (Distinct Sort):
+   Performed the final distinct operation using sorting.
+
+### Alternative: Stream Aggregate
+
+Stream Aggregate is another operator SQL Server can use to remove duplicates.
+
+It processes ordered input and compares each value with the previous value. When the value changes, it outputs the new value and skips repeated values.
+
+For this operator to work efficiently, the input must already be ordered by the distinct column. An index ordered by CurrencyCode could provide that ordering.
+
+The current clustered index is on Id, so it does not provide the required ordering for CurrencyCode.
+
+### 9.2 DISTINCT on a Unique Column
+
+Used `Id`, which is the clustered primary key and is already unique.
+
+Query:
+
+```sql
+SELECT DISTINCT Id
+FROM finance.Invoices;
+```
+
+### Actual Execution Plan
+
+The execution plan showed an Index Scan on the clustered primary key.
+
+SQL Server did not need a separate operator to remove duplicates because the primary key guarantees that every Id value is unique.
+
+### Conclusion
+
+DISTINCT on a non-indexed column required duplicate elimination using Hash Match and Distinct Sort.
+
+DISTINCT on the unique primary key required only an Index Scan because duplicate values cannot exist in that column.
