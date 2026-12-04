@@ -263,3 +263,58 @@ The missing index suggestion will be considered during Task 7 rather than being 
 The tests demonstrated that applying functions or arithmetic to indexed columns, and using mismatched data types, can prevent efficient index access. Rewriting predicates as searchable conditions can allow SQL Server to use Index Seek operations and significantly reduce logical reads.
 
 The results also show that execution time can vary between runs due to caching and other runtime conditions. Therefore, logical reads and execution plans were considered alongside CPU and elapsed time when evaluating the changes.
+
+
+## Task 8 — When the Estimate Is Wrong
+
+### Problem
+
+The original query sorted invoices using the calculated expression:
+
+`TotalAmount - PaidAmount`
+
+SQL Server underestimated the number of rows returned by the filter.
+
+- Estimated Rows: 210,000
+- Actual Rows: 419,153
+- Sort Spill Level: 1
+- Spilled Threads: 10
+- Pages Written to TempDB: 2,442
+- Pages Read from TempDB: 2,442
+- Granted Memory: 34,240 KB
+- Used Memory: 34,240 KB
+
+### Why It Happened
+
+The filter compared two columns: `PaidAmount < TotalAmount`.
+
+Statistics on the individual columns did not provide an accurate estimate of the relationship between these values. SQL Server therefore estimated far fewer qualifying rows than the query actually returned.
+
+The Sort operator needed more memory than was available in the memory grant, so it spilled data to TempDB.
+
+A TempDB spill adds extra disk I/O because SQL Server has to write and read intermediate sort data. This makes the query slower.
+
+### Fix
+
+Added a persisted computed column:
+
+`Remaining AS (TotalAmount - PaidAmount) PERSISTED`
+
+Then rewrote the filter to use:
+
+`WHERE Remaining > 0`
+
+This allowed SQL Server to use statistics on the computed column to produce a much more accurate cardinality estimate.
+
+### Results After the Fix
+
+- Estimated Rows: 417,826
+- Actual Rows: 419,153
+- Estimation difference: 1,327 rows (approximately 0.32%)
+- Sort Spill Warning: Gone
+
+The execution plan after the change no longer showed a Sort Spill warning.
+
+### Conclusion
+
+The original problem was a significant cardinality estimation error. Using a persisted computed column gave SQL Server a much more accurate estimate and eliminated the observed Sort Spill.
