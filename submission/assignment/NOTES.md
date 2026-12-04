@@ -386,3 +386,23 @@ SQL Server did not need a separate operator to remove duplicates because the pri
 DISTINCT on a non-indexed column required duplicate elimination using Hash Match and Distinct Sort.
 
 DISTINCT on the unique primary key required only an Index Scan because duplicate values cannot exist in that column.
+
+## Task 10 — The CTO's Question
+
+### Numeric IDs vs GUIDs
+
+**Numeric IDs** are usually the better choice when an application uses a central database to generate IDs. They are smaller, easier to read, require less storage, and generally make indexes more efficient.
+
+However, generating numeric IDs across multiple independent systems requires coordination to avoid conflicts.
+
+**GUIDs** are useful when multiple applications or services need to generate IDs independently, even without connecting to the same database. They make it easier to merge data from different systems because the chance of generating the same ID is extremely low.
+
+The trade-off is that GUIDs are larger, harder to read, and can make indexes less efficient, especially when random GUIDs are used as clustered keys.
+
+### Conclusion
+
+Use numeric IDs for most applications with a central database because they are compact and efficient.
+
+Use GUIDs when independent ID generation, distributed systems, or combining data from multiple sources is important.
+
+The choice depends on the application's architecture and performance requirements.
